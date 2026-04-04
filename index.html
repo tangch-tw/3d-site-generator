@@ -682,11 +682,72 @@ async function exportOBJ() {
     const pBR = map.project([maxLng, minLat]);
     const pixBounds = [[pTL.x, pTL.y],[pBR.x, pBR.y]];
 
-    // 建築 feature 查詢
+    // ── 建築資料查詢（雙來源：Overture Maps + MapTiler）──
+    // Overture Maps：整合 OSM + Microsoft + Google Open Buildings，台灣覆蓋率 ~85%+
+    // MapTiler：備援，補充 Overture 未涵蓋的建物
+
+    // 1. Overture Maps API（bbox 查詢，回傳 GeoJSON）
+    let overtureFeatures = [];
+    try {
+      const overtureUrl = `https://api.overturemaps.org/v1/query?` +
+        `bbox=${minLng},${minLat},${maxLng},${maxLat}&` +
+        `theme=buildings&type=building&limit=2000`;
+      const ovRes = await fetch(overtureUrl, {
+        headers: { 'Accept': 'application/geo+json' }
+      });
+      if (ovRes.ok) {
+        const ovData = await ovRes.json();
+        overtureFeatures = (ovData.features || []).map(f => ({
+          geometry: f.geometry,
+          properties: {
+            height: f.properties?.height || (f.properties?.num_floors ? f.properties.num_floors * 3.8 : null),
+            min_height: f.properties?.min_height || 0,
+            source: 'overture'
+          }
+        }));
+        setStatus(`Overture: ${overtureFeatures.length} 棟 | 正在整合資料…`);
+      }
+    } catch(e) {
+      console.warn('Overture API 失敗，使用 MapTiler 備援：', e.message);
+    }
+
+    // 2. MapTiler 向量磚（queryRenderedFeatures）
     const bldgLayers = map.getStyle().layers
       ?.filter(l => l.type === 'fill-extrusion' || (l.type === 'fill' && (l.id.includes('building') || l['source-layer']?.includes('building'))))
       .map(l => l.id) || ['3d-buildings'];
-    const features = map.queryRenderedFeatures(pixBounds, { layers: bldgLayers });
+    const maptilerFeatures = map.queryRenderedFeatures(pixBounds, { layers: bldgLayers })
+      .map(f => ({
+        geometry: f.geometry,
+        properties: {
+          height: f.properties?.render_height || f.properties?.height || null,
+          min_height: f.properties?.render_min_height || f.properties?.min_height || 0,
+          source: 'maptiler'
+        }
+      }));
+
+    // 3. 合併：Overture 優先（覆蓋率高），MapTiler 補充未被覆蓋的建物
+    // 用空間中心點去重（簡易策略）
+    const allFeatures = [...overtureFeatures];
+    const overtureCoords = new Set(overtureFeatures.map(f => {
+      if (!f.geometry?.coordinates) return '';
+      const ring = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates[0][0];
+      const cx = ring.reduce((s,p)=>s+p[0],0)/ring.length;
+      const cy = ring.reduce((s,p)=>s+p[1],0)/ring.length;
+      return `${cx.toFixed(5)},${cy.toFixed(5)}`;
+    }));
+
+    maptilerFeatures.forEach(f => {
+      if (!f.geometry?.coordinates) return;
+      const ring = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates[0][0];
+      if (!ring || ring.length < 3) return;
+      const cx = ring.reduce((s,p)=>s+p[0],0)/ring.length;
+      const cy = ring.reduce((s,p)=>s+p[1],0)/ring.length;
+      const key = `${cx.toFixed(5)},${cy.toFixed(5)}`;
+      if (!overtureCoords.has(key)) allFeatures.push(f);
+    });
+
+    const features = allFeatures;
+    setStatus(`建築資料：${overtureFeatures.length} 棟(Overture) + ${features.length - overtureFeatures.length} 棟(MapTiler) = 共 ${features.length} 棟`);
 
     // 距離換算
     const ref1 = new maplibregl.LngLat(minLng, centerLat);
@@ -754,8 +815,11 @@ async function exportOBJ() {
       if (feat.geometry.type !== 'Polygon' && feat.geometry.type !== 'MultiPolygon') return;
       const polys = feat.geometry.type === 'Polygon' ? [feat.geometry.coordinates] : feat.geometry.coordinates;
       const props = feat.properties;
-      const bH = props.render_height || props.height || 12;
-      const minH = props.render_min_height || props.min_height || 0;
+      // Overture: height 已換算好；MapTiler: render_height > height > levels*3.8
+      const bH = props.height || props.render_height ||
+                 (props.num_floors ? props.num_floors * 3.8 : null) ||
+                 (props.levels ? props.levels * 3.8 : null) || 12;
+      const minH = props.min_height || props.render_min_height || 0;
 
       polys.forEach(rings => {
         const outer = rings[0];

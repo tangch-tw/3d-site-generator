@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D 場景生成器</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:'Noto Sans TC',system-ui,sans-serif;color:#fff}
+
+/* ── 頂部標題列 ── */
+#header{
+  position:absolute;top:0;left:0;right:0;z-index:30;
+  display:flex;justify-content:space-between;align-items:flex-start;
+  padding:20px 24px;pointer-events:none;
+}
+#logo{
+  display:flex;align-items:center;gap:12px;
+  background:rgba(24,24,27,.7);backdrop-filter:blur(16px);
+  padding:10px 18px;border-radius:16px;border:1px solid rgba(255,255,255,.1);
+  pointer-events:auto;
+}
+#logo .icon{
+  width:32px;height:32px;border-radius:10px;
+  background:rgba(99,102,241,.2);border:1px solid rgba(99,102,241,.3);
+  display:flex;align-items:center;justify-content:center;font-size:14px;
+}
+#logo h1{font-size:15px;font-weight:700;letter-spacing:-.02em;}
+#logo p{font-size:9px;color:rgba(255,255,255,.4);text-transform:uppercase;letter-spacing:.1em;margin-top:1px;}
+
+
+
+/* ── 地圖容器 ── */
+#map{position:absolute;inset:0;width:100%;height:100%;}
+
+/* ── 右側控制列 ── */
+#controls{
+  position:absolute;right:20px;top:50%;transform:translateY(-50%);
+  z-index:20;display:flex;flex-direction:column;gap:10px;
+}
+.ctrl-group{
+  display:flex;flex-direction:column;gap:8px;
+  padding:8px;
+  background:rgba(0,0,0,.45);backdrop-filter:blur(20px);
+  border:1px solid rgba(255,255,255,.1);border-radius:24px;
+}
+.ctrl-btn{
+  width:48px;height:48px;border-radius:16px;border:1px solid rgba(255,255,255,.1);
+  background:rgba(255,255,255,.05);color:#fff;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;
+  transition:.2s;font-size:18px;
+}
+.ctrl-btn:hover{background:rgba(255,255,255,.18);}
+.ctrl-btn.active{background:rgba(239,68,68,.2);border-color:rgba(239,68,68,.5);color:#f87171;}
+.ctrl-btn.primary{background:#4f46e5;border-color:#4338ca;}
+.ctrl-btn.primary:hover{background:#4338ca;}
+.ctrl-btn:disabled{opacity:.35;cursor:not-allowed;}
+
+#exportGroup{display:none;flex-direction:column;gap:8px;}
+#exportGroup.show{display:flex;}
+#exportBtn{
+  display:flex;align-items:center;gap:8px;
+  padding:10px 16px;border-radius:16px;border:none;
+  background:#4f46e5;color:#fff;cursor:pointer;font-size:11px;font-weight:700;
+  letter-spacing:.1em;text-transform:uppercase;transition:.2s;white-space:nowrap;
+}
+#exportBtn:hover{background:#4338ca;}
+#exportBtn:disabled{opacity:.5;cursor:not-allowed;}
+#clearSelBtn{
+  display:flex;align-items:center;gap:8px;
+  padding:10px 16px;border-radius:16px;border:1px solid rgba(255,255,255,.1);
+  background:rgba(255,255,255,.05);color:rgba(255,255,255,.5);
+  cursor:pointer;font-size:11px;font-weight:700;letter-spacing:.1em;
+  text-transform:uppercase;transition:.2s;
+}
+#clearSelBtn:hover{background:rgba(255,255,255,.1);}
+
+/* ── 底部搜尋列 ── */
+#searchPanel{
+  position:absolute;bottom:16px;left:50%;transform:translateX(-50%);
+  z-index:30;width:320px;
+}
+#searchBox{
+  background:rgba(0,0,0,.65);backdrop-filter:blur(24px);
+  border:1px solid rgba(255,255,255,.1);border-radius:24px;
+  padding:14px 16px;
+}
+#searchRow{display:flex;gap:6px;}
+#addrInput{
+  flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
+  border-radius:14px;padding:9px 14px;font-size:13px;color:#fff;outline:none;
+  transition:.2s;
+}
+#addrInput::placeholder{color:rgba(255,255,255,.25);}
+#addrInput:focus{border-color:rgba(99,102,241,.6);}
+.search-btn{
+  width:38px;height:38px;border-radius:12px;border:1px solid rgba(255,255,255,.1);
+  background:rgba(255,255,255,.06);color:rgba(255,255,255,.6);
+  cursor:pointer;display:flex;align-items:center;justify-content:center;
+  font-size:16px;transition:.2s;flex-shrink:0;
+}
+.search-btn:hover{background:rgba(255,255,255,.15);}
+#gotoBtn{
+  padding:0 14px;height:38px;border-radius:12px;border:none;
+  background:#4f46e5;color:#fff;font-size:11px;font-weight:700;
+  letter-spacing:.05em;cursor:pointer;transition:.2s;white-space:nowrap;
+  display:flex;align-items:center;gap:6px;
+}
+#gotoBtn:hover{background:#4338ca;}
+#hint{margin-top:8px;font-size:10px;color:rgba(255,255,255,.3);
+  letter-spacing:.05em;display:flex;justify-content:space-between;align-items:center;}
+#curAddr{color:#818cf8;font-weight:600;}
+
+/* ── 左下狀態列 ── */
+#statusBar{
+  position:absolute;bottom:16px;left:16px;z-index:20;
+  background:rgba(0,0,0,.55);backdrop-filter:blur(12px);
+  padding:8px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.1);
+  font-size:10px;color:rgba(255,255,255,.5);letter-spacing:.1em;text-transform:uppercase;
+}
+
+/* ── 選取框 ── */
+#selectionRect{
+  position:absolute;border:2px solid #6366f1;background:rgba(99,102,241,.1);
+  pointer-events:none;z-index:15;display:none;
+}
+
+/* ── 選取提示橫幅 ── */
+#selectingBanner{
+  position:absolute;top:88px;left:50%;transform:translateX(-50%);z-index:30;
+  background:rgba(79,70,229,.9);backdrop-filter:blur(12px);
+  padding:10px 20px;border-radius:16px;border:1px solid rgba(255,255,255,.2);
+  font-size:10px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+  display:none;align-items:center;gap:8px;white-space:nowrap;
+}
+#selectingBanner.show{display:flex;}
+
+/* ── 匯出 overlay ── */
+#exportOverlay{
+  position:absolute;inset:0;z-index:50;
+  background:rgba(0,0,0,.65);backdrop-filter:blur(12px);
+  display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;
+}
+#exportOverlay.show{display:flex;}
+.spinner{
+  width:48px;height:48px;border:3px solid rgba(99,102,241,.2);
+  border-top-color:#6366f1;border-radius:50%;animation:spin .8s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+#exportOverlay h3{font-size:13px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;}
+#exportOverlay p{font-size:12px;color:rgba(255,255,255,.5);text-align:center;max-width:280px;line-height:1.7;}
+
+/* ── Loading ── */
+#initOverlay{
+  position:absolute;inset:0;z-index:60;
+  background:#050505;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:12px;transition:opacity .5s;
+}
+#initOverlay.fade{opacity:0;pointer-events:none;}
+</style>
+</head>
+<body>
+
+<!-- init overlay -->
+<div id="initOverlay">
+  <div class="spinner"></div>
+  <span style="font-size:10px;color:rgba(255,255,255,.35);text-transform:uppercase;letter-spacing:.2em;">正在初始化 3D 引擎</span>
+</div>
+
+<!-- 地圖 -->
+<div id="map"></div>
+
+<!-- 選取框 -->
+<div id="selectionRect"></div>
+
+<!-- 選取提示 -->
+<div id="selectingBanner">
+  <span>📍</span> 在地圖上點擊並拖曳以選取區域
+</div>
+
+<!-- 匯出 overlay -->
+<div id="exportOverlay">
+  <div class="spinner"></div>
+  <h3>正在匯出 3D 模型</h3>
+  <p>正在同步高解析度地形數據（zoom 15, ~4.8m 精度）與捕捉地圖貼圖，這可能需要 15–25 秒，請勿關閉視窗…</p>
+</div>
+
+<!-- Header -->
+<div id="header">
+  <div id="logo">
+    <div class="icon">✦</div>
+    <div>
+      <h1>3D 場景生成器</h1>
+      <p id="modeLabel">實景體量</p>
+    </div>
+  </div>
+
+</div>
+
+<!-- 右側控制 -->
+<div id="controls">
+  <div class="ctrl-group">
+    <button class="ctrl-btn" id="btn3d" title="切換 3D / 2D" onclick="toggle3D()">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/>
+        <line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
+      </svg>
+    </button>
+    <button class="ctrl-btn" id="btnSel" title="選取區域" onclick="toggleSelect()">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="18" height="18" rx="2"/>
+      </svg>
+    </button>
+    <button class="ctrl-btn" title="重設視角" onclick="resetView()">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="1 4 1 10 7 10"/>
+        <path d="M3.51 15a9 9 0 1 0 .49-4.95"/>
+      </svg>
+    </button>
+  </div>
+  <div id="exportGroup">
+    <button id="exportBtn" onclick="exportOBJ()">
+      <span>⬇</span> 匯出 OBJ
+    </button>
+    <button id="clearSelBtn" onclick="clearSelection()">
+      <span>✕</span> 清除
+    </button>
+  </div>
+</div>
+
+<!-- 狀態列 -->
+<div id="statusBar">2D 視角 | 就緒</div>
+
+<!-- 搜尋列 -->
+<div id="searchPanel">
+  <div id="searchBox">
+    <div id="searchRow">
+      <input type="text" id="addrInput" placeholder="輸入地址…" />
+      <button class="search-btn" onclick="geolocate()" title="定位我的位置">◎</button>
+      <button id="gotoBtn" onclick="doSearch()">
+        <span>➤</span> 定位
+      </button>
+    </div>
+    <div id="hint">
+      <span>試試：台北101 或 25.0339, 121.5644</span>
+      <span id="curAddr"></span>
+    </div>
+  </div>
+</div>
+
+<!-- CDN libraries -->
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<script>
+// ══════════════════════════════════════════════
+// State
+// ══════════════════════════════════════════════
+const MAPTILER_KEY = 'YLrhgpgQB9nBuLOsmKek';
+let map, marker;
+let viewMode = '2d';
+let isSelecting = false;
+let selStart = null, selEnd = null;
+let isDraggingSel = false;
+let currentLat = 24.9991, currentLng = 121.5558;
+
+// ══════════════════════════════════════════════
+// Init Map
+// ══════════════════════════════════════════════
+function initMap() {
+  map = new maplibregl.Map({
+    container: 'map',
+    style: `https://api.maptiler.com/maps/streets-v2/style.json?key=${MAPTILER_KEY}`,
+    center: [121.5558, 24.9991],
+    zoom: 16.5,
+    pitch: 0,
+    bearing: 0,
+    preserveDrawingBuffer: true,
+    failIfMajorPerformanceCaveat: false
+  });
+
+  map.on('load', () => {
+    // 地形
+    // 主要地形來源：MapTiler terrain-rgb-v2
+    // tileSize 512 = 每磚含更多像素，解析度約 4.8m（zoom 15）
+    map.addSource('terrain-source', {
+      type: 'raster-dem',
+      tiles: [`https://api.maptiler.com/tiles/terrain-rgb-v2/{z}/{x}/{y}.webp?key=${MAPTILER_KEY}`],
+      encoding: 'mapbox',
+      tileSize: 512,
+      maxzoom: 15
+    });
+    // 備援地形來源：AWS Terrarium（免費，zoom 15，4.8m 解析度）
+    // 若 MapTiler key 失效可切換：
+    // map.addSource('terrain-source', {
+    //   type: 'raster-dem',
+    //   tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+    //   encoding: 'terrarium',
+    //   tileSize: 256,
+    //   maxzoom: 15
+    // });
+    map.setTerrain({ source: 'terrain-source', exaggeration: 1.0 });
+
+    // 天空
+    map.setSky({
+      'sky-color': '#199ef3',
+      'sky-horizon-blend': 0.5,
+      'horizon-color': '#ffffff',
+      'horizon-fog-blend': 0.5,
+      'fog-color': '#ffffff',
+      'fog-ground-blend': 0.5
+    });
+
+    setup3DBuildings();
+    addMarker(currentLat, currentLng);
+
+    // 淡出 init overlay
+    setTimeout(() => {
+      document.getElementById('initOverlay').classList.add('fade');
+    }, 800);
+  });
+
+  map.on('error', e => console.warn('MapLibre:', e));
+  map.on('styledata', setup3DBuildings);
+}
+
+function setup3DBuildings() {
+  if (!map || !map.isStyleLoaded()) return;
+  try {
+    // 隱藏原有 2D 建築層
+    const style = map.getStyle();
+    if (style && style.layers) {
+      style.layers.forEach(l => {
+        if (l.type === 'fill' && (l.id.includes('building') || l['source-layer']?.includes('building'))) {
+          try { map.setLayoutProperty(l.id, 'visibility', 'none'); } catch(e) {}
+        }
+      });
+    }
+    if (map.getLayer('3d-buildings')) return;
+
+    // 找到向量資料來源
+    let src = 'openmaptiles', srcLayer = 'building';
+    if (style && style.layers) {
+      const bl = style.layers.find(l => l.type === 'fill' && (l.id.includes('building') || l['source-layer']?.includes('building')));
+      if (bl) { src = bl.source || src; srcLayer = bl['source-layer'] || srcLayer; }
+    }
+
+    map.addLayer({
+      id: '3d-buildings',
+      source: src,
+      'source-layer': srcLayer,
+      type: 'fill-extrusion',
+      minzoom: 11,
+      paint: {
+        'fill-extrusion-color': [
+          'interpolate', ['linear'],
+          ['coalesce', ['get', 'render_height'], ['get', 'height'], 12],
+          0, '#ffffff', 20, '#f3f4f6', 50, '#e5e7eb', 100, '#d1d5db', 200, '#9ca3af'
+        ],
+        'fill-extrusion-height': [
+          'interpolate', ['linear'], ['zoom'],
+          11, 0, 11.05,
+          ['coalesce', ['get', 'render_height'], ['get', 'height'],
+           ['*', ['coalesce', ['get', 'render_levels'], ['get', 'levels'], 1], 3.8], 12]
+        ],
+        'fill-extrusion-base': [
+          'interpolate', ['linear'], ['zoom'],
+          11, 0, 11.05,
+          ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0]
+        ],
+        'fill-extrusion-opacity': 0.95
+      }
+    });
+  } catch(e) { console.warn('setup3DBuildings:', e); }
+}
+
+function addMarker(lat, lng) {
+  if (marker) marker.remove();
+  marker = new maplibregl.Marker({ color: '#4f46e5' })
+    .setLngLat([lng, lat])
+    .addTo(map);
+}
+
+// ══════════════════════════════════════════════
+// Geocoding (Nominatim)
+// ══════════════════════════════════════════════
+async function geocode(q) {
+  q = q.trim();
+  const cm = q.match(/^(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)$/);
+  if (cm) return { lat: parseFloat(cm[1]), lng: parseFloat(cm[2]), address: q };
+
+  // 正規化台灣地址
+  let nq = q.replace(/臺/g, '台').replace(/　/g, ' ').trim();
+  if (/[市縣]/.test(nq) && !/taiwan/i.test(nq)) nq += ', Taiwan';
+  else if (!/taiwan/i.test(nq)) nq += ', Taiwan';
+
+  const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(nq)}&format=json&limit=1&accept-language=zh-TW,en&countrycodes=tw`;
+  const r = await fetch(url, { headers: { 'User-Agent': '3DSiteGen/1.0' } });
+  if (!r.ok) throw new Error('Geocoding 失敗');
+  const d = await r.json();
+  if (!d.length) throw new Error(`找不到「${q}」，請嘗試更精確的地址或直接輸入座標`);
+  return { lat: parseFloat(d[0].lat), lng: parseFloat(d[0].lon), address: d[0].display_name };
+}
+
+async function doSearch() {
+  const q = document.getElementById('addrInput').value.trim();
+  if (!q) return;
+  setStatus('正在查詢…');
+  try {
+    const { lat, lng, address } = await geocode(q);
+    flyTo(lat, lng);
+    document.getElementById('curAddr').textContent = address.split(',')[0];
+    setStatus(`${viewMode === '3d' ? '3D' : '2D'} 視角 | 就緒`);
+  } catch(e) {
+    setStatus('錯誤：' + e.message);
+  }
+}
+
+document.getElementById('addrInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') doSearch();
+});
+
+function flyTo(lat, lng) {
+  currentLat = lat; currentLng = lng;
+  map.flyTo({ center: [lng, lat], zoom: 16.5, pitch: viewMode === '3d' ? 65 : 0, duration: 2000 });
+  addMarker(lat, lng);
+}
+
+function geolocate() {
+  if (!navigator.geolocation) return alert('瀏覽器不支援定位');
+  navigator.geolocation.getCurrentPosition(pos => {
+    flyTo(pos.coords.latitude, pos.coords.longitude);
+  }, () => alert('定位失敗'));
+}
+
+// ══════════════════════════════════════════════
+// View Controls
+// ══════════════════════════════════════════════
+function toggle3D() {
+  viewMode = viewMode === '3d' ? '2d' : '3d';
+  map.easeTo({ pitch: viewMode === '3d' ? 65 : 0, duration: 1000 });
+  setStatus(`${viewMode.toUpperCase()} 視角 | 就緒`);
+  document.getElementById('btn3d').innerHTML = viewMode === '3d'
+    ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="10" y1="14" x2="3" y2="21"/><line x1="21" y1="3" x2="14" y2="10"/></svg>'
+    : '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+}
+
+function resetView() {
+  viewMode = '2d';
+  map.flyTo({ center: [currentLng, currentLat], zoom: 16.5, pitch: 0, bearing: 0, duration: 1500 });
+  // 清除選取狀態
+  selStart = null; selEnd = null; isDraggingSel = false; isSelecting = false;
+  map.dragPan.enable();
+  map.getCanvas().style.cursor = '';
+  document.getElementById('selectionRect').style.display = 'none';
+  document.getElementById('exportGroup').classList.remove('show');
+  document.getElementById('btnSel').classList.remove('active');
+  document.getElementById('btnSel').innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>';
+  document.getElementById('selectingBanner').classList.remove('show');
+  setStatus('2D 視角 | 就緒');
+}
+
+function setStatus(msg) {
+  document.getElementById('statusBar').textContent = msg;
+}
+
+
+
+// ══════════════════════════════════════════════
+// Selection
+// ══════════════════════════════════════════════
+function toggleSelect() {
+  if (isSelecting) {
+    cancelSelect();
+  } else {
+    startSelect();
+  }
+}
+
+function startSelect() {
+  isSelecting = true;
+  selStart = null; selEnd = null;
+  viewMode = '2d';
+  map.easeTo({ pitch: 0, duration: 500 });
+  map.dragPan.disable();
+  map.getCanvas().style.cursor = 'crosshair';
+  document.getElementById('btnSel').classList.add('active');
+  document.getElementById('btnSel').innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  document.getElementById('selectingBanner').classList.add('show');
+  document.getElementById('exportGroup').classList.remove('show');
+  setStatus('選取模式 | 點擊並拖曳選取區域');
+}
+
+function cancelSelect() {
+  isSelecting = false; isDraggingSel = false;
+  map.dragPan.enable();
+  map.getCanvas().style.cursor = '';
+  document.getElementById('btnSel').classList.remove('active');
+  document.getElementById('btnSel').innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>';
+  document.getElementById('selectingBanner').classList.remove('show');
+  document.getElementById('selectionRect').style.display = 'none';
+  setStatus('2D 視角 | 就緒');
+}
+
+function clearSelection() {
+  selStart = null; selEnd = null;
+  document.getElementById('selectionRect').style.display = 'none';
+  document.getElementById('exportGroup').classList.remove('show');
+}
+
+// 選取框滑鼠事件
+const mapEl = document.getElementById('map');
+
+mapEl.addEventListener('mousedown', e => {
+  if (!isSelecting) return;
+  isDraggingSel = true;
+  const rect = mapEl.getBoundingClientRect();
+  const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  selStart = map.unproject([px, py]);
+  selEnd = selStart;
+  updateSelRect(px, py, px, py);
+});
+
+mapEl.addEventListener('mousemove', e => {
+  if (!isSelecting || !isDraggingSel) return;
+  const rect = mapEl.getBoundingClientRect();
+  const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  selEnd = map.unproject([px, py]);
+  const p1 = map.project(selStart);
+  updateSelRect(p1.x, p1.y, px, py);
+});
+
+mapEl.addEventListener('mouseup', e => {
+  if (!isSelecting || !isDraggingSel) return;
+  isDraggingSel = false;
+  const rect = mapEl.getBoundingClientRect();
+  const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  selEnd = map.unproject([px, py]);
+  isSelecting = false;
+  map.dragPan.enable();
+  map.getCanvas().style.cursor = '';
+  document.getElementById('btnSel').classList.remove('active');
+  document.getElementById('btnSel').innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>';
+  document.getElementById('selectingBanner').classList.remove('show');
+  if (selStart && selEnd) {
+    document.getElementById('exportGroup').classList.add('show');
+    setStatus('已選取區域 | 點擊「匯出 OBJ」');
+  }
+});
+
+function updateSelRect(x1, y1, x2, y2) {
+  const el = document.getElementById('selectionRect');
+  el.style.display = 'block';
+  el.style.left   = Math.min(x1,x2) + 'px';
+  el.style.top    = Math.min(y1,y2) + 'px';
+  el.style.width  = Math.abs(x2-x1) + 'px';
+  el.style.height = Math.abs(y2-y1) + 'px';
+}
+
+// ══════════════════════════════════════════════
+// OBJ Export（含修正後的高程邏輯）
+// ══════════════════════════════════════════════
+async function exportOBJ() {
+  if (!selStart || !selEnd) return;
+  if (!map.isStyleLoaded()) { alert('地圖樣式尚未載入，請稍候'); return; }
+
+  document.getElementById('exportOverlay').classList.add('show');
+  document.getElementById('exportBtn').disabled = true;
+
+  const origPitch   = map.getPitch();
+  const origBearing = map.getBearing();
+  const origCenter  = map.getCenter();
+  const origZoom    = map.getZoom();
+
+  try {
+    // ── safeElev：最先宣告，整個 try 區塊都可用 ──
+    const safeElev = (lng, lat) => {
+      try {
+        const e = map.queryTerrainElevation([lng, lat]);
+        return (e !== null && e !== undefined) ? e : null;
+      } catch(_) { return null; }
+    };
+    const minLng = Math.min(selStart.lng, selEnd.lng);
+    const maxLng = Math.max(selStart.lng, selEnd.lng);
+    const minLat = Math.min(selStart.lat, selEnd.lat);
+    const maxLat = Math.max(selStart.lat, selEnd.lat);
+    const centerLng = (minLng + maxLng) / 2;
+    const centerLat = (minLat + maxLat) / 2;
+
+    // 隱藏 marker 和 3D 建築層做截圖
+    if (marker) marker.getElement().style.opacity = '0';
+    if (map.getLayer('3d-buildings')) map.setLayoutProperty('3d-buildings', 'visibility', 'none');
+
+    map.fitBounds([[minLng, minLat],[maxLng, maxLat]], { padding:0, animate:false, pitch:0, bearing:0 });
+
+    if (map.getSource('terrain-source')) {
+      map.setTerrain({ source: 'terrain-source', exaggeration: 1.0 });
+    }
+
+    // 等待磚圖完全載入
+    await new Promise(resolve => {
+      let attempts = 0;
+      const check = () => {
+        attempts++;
+        if (!map || attempts > 150) { resolve(); return; }
+        if (map.isStyleLoaded() && map.areTilesLoaded()) {
+          setTimeout(resolve, 3000);
+        } else {
+          setTimeout(check, 200);
+        }
+      };
+      check();
+    });
+
+    // 確認地形可查詢
+    if (!map.getTerrain()) {
+      map.setTerrain({ source: 'terrain-source', exaggeration: 1.0 });
+      await new Promise(r => setTimeout(r, 1500));
+    }
+
+    // ── 高程預查詢（截圖前，地形磚仍在視口時）──
+    // 修正：高程查詢必須在 fitBounds 後截圖前進行，此時地形磚已完整載入
+    let refElevation = 0;
+    for (let i = 0; i < 3; i++) {
+      const e = safeElev(centerLng, centerLat);
+      if (e !== null) { refElevation = e; break; }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    const elevCache = new Map();
+    const getElev = (lng, lat) => {
+      const key = `${lng.toFixed(6)},${lat.toFixed(6)}`;
+      if (elevCache.has(key)) return elevCache.get(key);
+      const e = safeElev(lng, lat);
+      const val = e !== null ? e : refElevation;
+      elevCache.set(key, val);
+      return val;
+    };
+    // 預熱格網所有點（80x80），確保後續查詢命中快取
+    { const gR=100, myMin=Math.log(Math.tan(Math.PI/4+minLat*Math.PI/360)),
+            myMax=Math.log(Math.tan(Math.PI/4+maxLat*Math.PI/360));
+      for(let j=0;j<=gR;j++) for(let i=0;i<=gR;i++){
+        const tl=minLng+(maxLng-minLng)*(i/gR),
+              my=myMin+(myMax-myMin)*(j/gR),
+              tla=(2*Math.atan(Math.exp(my))-Math.PI/2)*180/Math.PI;
+        getElev(tl,tla);
+      }
+    }
+
+    // 截圖
+    const mapImageBase64 = await new Promise(resolve => {
+      const canvas = map.getCanvas();
+      const doCapture = () => {
+        try {
+ resolve(canvas.toDataURL('image/png').split(',')[1]); }
+        catch(e) { resolve(''); }
+      };
+      map.once('idle', doCapture);
+      map.triggerRepaint();
+    });
+
+    // 還原 UI
+    if (marker) marker.getElement().style.opacity = '1';
+    if (map.getLayer('3d-buildings')) map.setLayoutProperty('3d-buildings', 'visibility', 'visible');
+
+    // ── UV 精確校準（修正底圖偏移）──
+    // fitBounds 後取實際顯示的地理範圍，而非輸入的選取範圍
+    // 這樣可補償 MapLibre 內部因視口寬高比造成的顯示偏移
+    const actualBounds = map.getBounds();
+    const actualW = actualBounds.getEast() - actualBounds.getWest();
+    const actualH = actualBounds.getNorth() - actualBounds.getSouth();
+
+    // 以實際顯示範圍計算選取框在截圖中的 UV 位置
+    const uMin = (minLng - actualBounds.getWest()) / actualW;
+    const uMax = (maxLng - actualBounds.getWest()) / actualW;
+    // 注意：UV v 軸朝上，地圖緯度也朝上，方向一致
+    const vMin = (minLat - actualBounds.getSouth()) / actualH;
+    const vMax = (maxLat - actualBounds.getSouth()) / actualH;
+
+    // 計算像素範圍（供建築查詢用）
+    const pTL = map.project([minLng, maxLat]);
+    const pBR = map.project([maxLng, minLat]);
+    const pixBounds = [[pTL.x, pTL.y],[pBR.x, pBR.y]];
+
+    // 建築 feature 查詢
+    const bldgLayers = map.getStyle().layers
+      ?.filter(l => l.type === 'fill-extrusion' || (l.type === 'fill' && (l.id.includes('building') || l['source-layer']?.includes('building'))))
+      .map(l => l.id) || ['3d-buildings'];
+    const features = map.queryRenderedFeatures(pixBounds, { layers: bldgLayers });
+
+    // 距離換算
+    const ref1 = new maplibregl.LngLat(minLng, centerLat);
+    const ref2 = new maplibregl.LngLat(maxLng, centerLat);
+    const mpdLng = ref1.distanceTo(ref2) / (maxLng - minLng);
+    const ref3 = new maplibregl.LngLat(centerLng, minLat);
+    const ref4 = new maplibregl.LngLat(centerLng, maxLat);
+    const mpdLat = ref3.distanceTo(ref4) / (maxLat - minLat);
+
+    // ── 地形格網（修正：Mercator Y 插值）──
+    const R_MERC = 6378137;
+    const mercYMin = Math.log(Math.tan(Math.PI/4 + minLat*Math.PI/360));
+    const mercYMax = Math.log(Math.tan(Math.PI/4 + maxLat*Math.PI/360));
+    const mercYCtr = Math.log(Math.tan(Math.PI/4 + centerLat*Math.PI/360));
+    const gridRes = 100; // zoom 15 精度提升，格網升至 100x100
+
+    let obj = '# 3D Site Generator Export\nmtllib site.mtl\n';
+    let vOff = 1;
+
+    obj += 'g terrain\nusemtl map_texture\n';
+    for (let j = 0; j <= gridRes; j++) {
+      for (let i = 0; i <= gridRes; i++) {
+        const tLng = minLng + (maxLng - minLng) * (i / gridRes);
+        const mercY = mercYMin + (mercYMax - mercYMin) * (j / gridRes);
+        const tLat = (2 * Math.atan(Math.exp(mercY)) - Math.PI/2) * 180/Math.PI;
+        const elev = getElev(tLng, tLat) - refElevation;
+        const vx = (tLng - centerLng) * Math.PI/180 * R_MERC;
+        const vz = -((mercY - mercYCtr) * R_MERC);
+        const u = uMin + (uMax - uMin) * (i / gridRes);
+        const v = vMin + (vMax - vMin) * (j / gridRes);
+        obj += `v ${vx.toFixed(3)} ${elev.toFixed(3)} ${vz.toFixed(3)}\n`;
+        obj += `vt ${u.toFixed(4)} ${v.toFixed(4)}\n`;
+      }
+    }
+    for (let j = 0; j < gridRes; j++) {
+      for (let i = 0; i < gridRes; i++) {
+        const v1 = j*(gridRes+1)+i+vOff;
+        const v2 = v1+1;
+        const v3 = (j+1)*(gridRes+1)+i+1+vOff;
+        const v4 = v3-1;
+        obj += `f ${v1}/${v1} ${v2}/${v2} ${v3}/${v3}\n`;
+        obj += `f ${v1}/${v1} ${v3}/${v3} ${v4}/${v4}\n`;
+      }
+    }
+    vOff += (gridRes+1)*(gridRes+1);
+
+    // ── 建築（完整修正版）──
+    // 核心修正：每個頂點獨立查詢地形高程，坡地建築不再埋入地下
+    // 原理：坡地上同一棟建築的不同頂點位於不同高程，
+    //       必須為每個頂點計算 vertexElev + buildingHeight，而非全棟取最低點
+    obj += 'g buildings\nusemtl building_material\n';
+    const groundOffset = 0.3; // 極小的貼地偏移，避免 z-fighting
+
+    // 用於精確查詢：在地形網格上插值取得任意點高程
+    // queryTerrainElevation 需要座標在目前視口內才準確，
+    // 因此我們在截圖前（fitBounds 後）進行所有高程查詢
+    const queryElevForCoord = (lng, lat) => {
+      // 確保在選取範圍內夾算
+      const clampLng = Math.max(minLng, Math.min(maxLng, lng));
+      const clampLat = Math.max(minLat, Math.min(maxLat, lat));
+      return getElev(clampLng, clampLat);
+    };
+
+    features.forEach(feat => {
+      if (feat.geometry.type !== 'Polygon' && feat.geometry.type !== 'MultiPolygon') return;
+      const polys = feat.geometry.type === 'Polygon' ? [feat.geometry.coordinates] : feat.geometry.coordinates;
+      const props = feat.properties;
+      const bH = props.render_height || props.height || 12;
+      const minH = props.render_min_height || props.min_height || 0;
+
+      polys.forEach(rings => {
+        const outer = rings[0];
+        let inside = false;
+        for (const c of outer) {
+          if (c[0] >= minLng && c[0] <= maxLng && c[1] >= minLat && c[1] <= maxLat) { inside = true; break; }
+        }
+        if (!inside) return;
+
+        const verts = [];
+
+        // ── 屋頂水平修正 ──
+        // 先計算每個頂點的地形高程，取最低點作為屋頂基準
+        // 底部：各頂點各自貼地（隨坡度高低變化）
+        // 頂部：所有頂點使用相同高度 = 最低底部高程 + 建築高度（屋頂水平）
+        const vertexData = outer.map(coord => {
+          const cLng = Math.max(minLng, Math.min(maxLng, coord[0]));
+          const cLat = Math.max(minLat, Math.min(maxLat, coord[1]));
+          const vx = (cLng - centerLng) * Math.PI/180 * R_MERC;
+          const mercYPt = Math.log(Math.tan(Math.PI/4 + cLat*Math.PI/360));
+          const vz = -((mercYPt - mercYCtr) * R_MERC);
+          const groundElev = queryElevForCoord(cLng, cLat) - refElevation;
+          return { vx, vz, groundElev };
+        });
+
+        // 屋頂高度 = 足跡最低地形高程 + 建築高度（保持水平）
+        const minGroundElev = Math.min(...vertexData.map(v => v.groundElev));
+        const roofY = minGroundElev + bH + groundOffset;
+
+        vertexData.forEach(({ vx, vz, groundElev }) => {
+          const baseY = groundElev + minH + groundOffset; // 底部貼地形
+          obj += `v ${vx.toFixed(3)} ${baseY.toFixed(3)} ${vz.toFixed(3)}\n`;  // 底部
+          obj += `v ${vx.toFixed(3)} ${roofY.toFixed(3)} ${vz.toFixed(3)}\n`;  // 頂部（水平）
+          verts.push(vOff);
+          vOff += 2;
+        });
+
+        for (let i = 0; i < verts.length-1; i++) {
+          const b1=verts[i], t1=b1+1, b2=verts[i+1], t2=b2+1;
+          obj += `f ${b1} ${b2} ${t2}\nf ${b1} ${t2} ${t1}\n`;
+        }
+        const ft = verts[0]+1;
+        for (let i = 1; i < verts.length-2; i++) {
+          obj += `f ${ft} ${verts[i]+1} ${verts[i+1]+1}\n`;
+        }
+      });
+    });
+
+    const mtl = `newmtl map_texture\nKa 1 1 1\nKd 1 1 1\nmap_Kd map.png\n\nnewmtl building_material\nKa 0.8 0.8 0.8\nKd 0.8 0.8 0.8\n`;
+
+    const zip = new JSZip();
+    zip.file('site.obj', obj);
+    zip.file('site.mtl', mtl);
+    zip.file('map.png', mapImageBase64, { base64: true });
+
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `site_${Date.now()}.zip`; a.click();
+    URL.revokeObjectURL(url);
+
+    setStatus('✓ 匯出完成');
+    setTimeout(() => setStatus('2D 視角 | 就緒'), 3000);
+
+  } catch(err) {
+    console.error(err);
+    alert('匯出失敗：' + err.message);
+  } finally {
+    map.jumpTo({ center: origCenter, zoom: origZoom, pitch: origPitch, bearing: origBearing });
+    document.getElementById('exportOverlay').classList.remove('show');
+    document.getElementById('exportBtn').disabled = false;
+  }
+}
+
+// ══════════════════════════════════════════════
+// Boot
+// ══════════════════════════════════════════════
+initMap();
+</script>
+</body>
+</html>
